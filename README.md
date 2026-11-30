@@ -28,11 +28,11 @@ An Android application for downloading YouTube videos (up to 8K MP4) and audio (
 
 | Home UI | Floating Moco Bubble | Mini Downloader Popup |
 |---------|----------------------|-----------------------|
-| <img src="https://raw.githubusercontent.com/MOCO-SN/YT-DOWNLOADER/main/img/mainUi.jpeg" width="240"/> | <img src="https://raw.githubusercontent.com/MOCO-SN/YT-DOWNLOADER/main/img/app.jpeg" width="240"/> | <img src="https://raw.githubusercontent.com/MOCO-SN/YT-DOWNLOADER/main/img/fetch.jpeg" width="240"/> |
+| <img src="https://raw.githubusercontent.com/MOCO-SN/YT-DOWNLOADER/main/img/mainUi2.jpeg" width="240"/> | <img src="https://raw.githubusercontent.com/MOCO-SN/YT-DOWNLOADER/main/img/app.jpeg" width="240"/> | <img src="https://raw.githubusercontent.com/MOCO-SN/YT-DOWNLOADER/main/img/fetch1.jpeg" width="240"/> |
 
 | Download History | About Us & Updates |
 |------------------|--------------------|
-| <img src="https://raw.githubusercontent.com/MOCO-SN/YT-DOWNLOADER/main/img/history.jpeg" width="240"/> | <img src="https://raw.githubusercontent.com/MOCO-SN/YT-DOWNLOADER/main/img/about.jpeg" width="240"/> |
+| <img src="https://raw.githubusercontent.com/MOCO-SN/YT-DOWNLOADER/main/img/history.jpeg" width="240"/> | <img src="https://raw.githubusercontent.com/MOCO-SN/YT-DOWNLOADER/main/img/about.jpeg" width="240"/> | <img src="https://raw.githubusercontent.com/MOCO-SN/YT-DOWNLOADER/main/img/folder.jpeg" width="240"/> |
 
 ## Tech Stack
 
