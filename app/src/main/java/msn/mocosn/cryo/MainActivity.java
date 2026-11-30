@@ -39,6 +39,7 @@ import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.google.android.material.snackbar.Snackbar;
 import com.google.android.material.textfield.TextInputEditText;
+import com.google.common.base.MoreObjects;
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig;
 
 import java.io.File;
@@ -47,7 +48,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.regex.Pattern;import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
 
 public class MainActivity extends AppCompatActivity implements UpdateHelper.OnUpdateCheckListerner {
 
@@ -76,6 +79,15 @@ public class MainActivity extends AppCompatActivity implements UpdateHelper.OnUp
     private LinearProgressIndicator downloadProgressBar;
     private RadioGroup formatGroup;
 
+    // YouTube monitor
+    private final Handler appMonitorHandler =
+            new Handler(Looper.getMainLooper());
+
+    private boolean appMonitorRunning = false;
+    private boolean lastYouTubeState = false;
+
+    private static final String YOUTUBE_PACKAGE =
+            "com.android.youtube.premium";
     // Quality options
     private String[] videoResolutions = new String[]{
             "highest (Best Available)",
@@ -137,6 +149,16 @@ public class MainActivity extends AppCompatActivity implements UpdateHelper.OnUp
     // Interface for Python progress update
     public interface DownloadCallback {
         void onProgress(int progress);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+
+        // Start monitoring only when Usage Access is available.
+        if (AppMonitor.hasUsageAccess(this)) {
+            startAppMonitor();
+        }
     }
 
     @Override
@@ -386,6 +408,125 @@ public class MainActivity extends AppCompatActivity implements UpdateHelper.OnUp
                 requestStoragePermission();
             }
         });
+    }
+
+
+    /**
+     * Manually check whether YouTube is currently detected
+     * as the foreground app.
+     */
+    public void CheckApp() {
+
+        if (!AppMonitor.hasUsageAccess(this)) {
+            AppMonitor.requestUsageAccess(this);
+            return;
+        }
+
+        String currentApp = AppMonitor.getForegroundPackage(this);
+
+        Log.d("APP_MONITOR", "Detected package: " + currentApp);
+
+        if (YOUTUBE_PACKAGE.equals(currentApp)) {
+
+            Toast.makeText(
+                    this,
+                    "YouTube is RUNNING",
+                    Toast.LENGTH_SHORT
+            ).show();
+
+        } else {
+
+            Toast.makeText(
+                    this,
+                    "YouTube is NOT RUNNING\nCurrent: " + currentApp,
+                    Toast.LENGTH_LONG
+            ).show();
+        }
+    }
+
+
+    /**
+     * Start automatic foreground-app monitoring.
+     */
+    private void startAppMonitor() {
+
+        if (appMonitorRunning) {
+            return;
+        }
+
+        if (!AppMonitor.hasUsageAccess(this)) {
+            return;
+        }
+
+        appMonitorRunning = true;
+
+        String currentPackage =
+                AppMonitor.getForegroundPackage(this);
+
+        lastYouTubeState = YOUTUBE_PACKAGE.equals(currentPackage);
+
+        appMonitorHandler.removeCallbacks(appMonitorRunnable);
+        appMonitorHandler.post(appMonitorRunnable);
+    }
+
+
+    /**
+     * Check the foreground app every second.
+     */
+    private final Runnable appMonitorRunnable = new Runnable() {
+
+        @Override
+        public void run() {
+
+            if (!appMonitorRunning) {
+                return;
+            }
+
+            if (!AppMonitor.hasUsageAccess(MainActivity.this)) {
+                appMonitorRunning = false;
+                return;
+            }
+
+            String currentPackage =
+                    AppMonitor.getForegroundPackage(MainActivity.this);
+
+            boolean youtubeNow =
+                    YOUTUBE_PACKAGE.equals(currentPackage);
+
+            Log.d(
+                    "APP_MONITOR",
+                    "Foreground package: " + currentPackage
+                            + " | YouTube: " + youtubeNow
+            );
+
+            // Detect when YouTube status changes
+            if (youtubeNow != lastYouTubeState) {
+
+                lastYouTubeState = youtubeNow;
+
+                if (youtubeNow) {
+
+                    Log.d("APP_MONITOR", "YouTube opened");
+
+                } else {
+
+                    Log.d("APP_MONITOR", "YouTube left foreground");
+                }
+            }
+
+            appMonitorHandler.postDelayed(this, 1000);
+        }
+    };
+
+
+    /**
+     * Stop monitoring.
+     */
+    private void stopAppMonitor() {
+
+        appMonitorRunning = false;
+
+        appMonitorHandler.removeCallbacks(appMonitorRunnable);
     }
 
     private void fetchVideoInformation(String url) {

@@ -11,6 +11,14 @@
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="AllFilesAccessPolicy,ScopedStorage" />
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <queries>
+    <!-- Specific package -->
+    <package android:name="com.android.youtube.premium" />
+
+    </queries>
 
     <application
         android:name=".App"
