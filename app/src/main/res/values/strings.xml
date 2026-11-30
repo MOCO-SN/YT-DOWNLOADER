@@ -5,5 +5,6 @@
     <string name="software_name">YT Downloader</string>
     <string name="version_name">2.0.0</string>
     <string name="copyright">© 2026 MOCOSN. All rights reserved.</string>
+    <string name="accessibility_service_description">Optional: Helps Moco YT Downloader detect when you are viewing a video in YouTube so the floating button can pre-fill details (best-effort). No personal data is collected or sent.</string>
 
 </resources>

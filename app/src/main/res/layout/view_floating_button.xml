@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/floatingRoot"
+    android:layout_width="64dp"
+    android:layout_height="64dp"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:padding="4dp">
+
+    <FrameLayout
+        android:id="@+id/floatingBubble"
+        android:layout_width="56dp"
+        android:layout_height="56dp"
+        android:background="@drawable/cropped_circle_image"
+        android:elevation="8dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="40dp"
+                android:letterSpacing="0.06"
+                android:text="MOCO"
+                android:textColor="@color/splash_bg"
+                android:textSize="8sp"
+                android:fontFamily="@font/akronim"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <View
+        android:id="@+id/floatingVideoDot"
+        android:layout_width="14dp"
+        android:layout_height="14dp"
+        android:layout_gravity="top|end"
+        android:background="@drawable/bg_video_detected_dot"
+        android:elevation="10dp"
+        android:visibility="gone" />
+
+</FrameLayout>

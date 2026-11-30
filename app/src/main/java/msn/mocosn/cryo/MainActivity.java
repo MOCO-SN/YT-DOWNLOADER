@@ -38,6 +38,7 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.google.android.material.snackbar.Snackbar;
+import com.google.android.material.switchmaterial.SwitchMaterial;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.common.base.MoreObjects;
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig;
@@ -85,9 +86,8 @@ public class MainActivity extends AppCompatActivity implements UpdateHelper.OnUp
 
     private boolean appMonitorRunning = false;
     private boolean lastYouTubeState = false;
-
-    private static final String YOUTUBE_PACKAGE =
-            "com.android.youtube.premium";
+    private final FloatingAssistantState.Listener floatingStateListener =
+            () -> runOnUiThread(this::refreshFloatingAssistantState);
     // Quality options
     private String[] videoResolutions = new String[]{
             "highest (Best Available)",
@@ -146,6 +146,14 @@ public class MainActivity extends AppCompatActivity implements UpdateHelper.OnUp
     private String currentDownloadTitle = "Downloading...";
     private String currentDownloadFormat = "Video (MP4)";
 
+    // Floating Moco Assistant controls
+    private SwitchMaterial switchFloatingButton;
+    private TextView txtFloatingStatus;
+    private MaterialButton btnPermOverlay, btnPermUsage, btnPermAccessibility;
+    private boolean pendingEnableFloating = false;
+    private boolean updatingFloatingSwitch = false;
+    private static final String KEY_VIDEO_DETECT_DONT_ASK = "video_detect_dont_ask";
+
     // Interface for Python progress update
     public interface DownloadCallback {
         void onProgress(int progress);
@@ -159,6 +167,20 @@ public class MainActivity extends AppCompatActivity implements UpdateHelper.OnUp
         if (AppMonitor.hasUsageAccess(this)) {
             startAppMonitor();
         }
+        FloatingAssistantState.addListener(floatingStateListener);
+        refreshFloatingAssistantState();
+    }
+
+    @Override
+    protected void onPause() {
+        FloatingAssistantState.removeListener(floatingStateListener);
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopAppMonitor();
+        super.onDestroy();
     }
 
     @Override
@@ -188,6 +210,7 @@ public class MainActivity extends AppCompatActivity implements UpdateHelper.OnUp
 
         initFloatingNavigation();
         initHomeViews(py);
+        initFloatingAssistantCard();
         initHistoryViews();
         initAboutViews();
 
@@ -410,6 +433,170 @@ public class MainActivity extends AppCompatActivity implements UpdateHelper.OnUp
         });
     }
 
+    private void initFloatingAssistantCard() {
+        switchFloatingButton = findViewById(R.id.switchFloatingButton);
+        txtFloatingStatus = findViewById(R.id.txtFloatingStatus);
+        btnPermOverlay = findViewById(R.id.btnPermOverlay);
+        btnPermUsage = findViewById(R.id.btnPermUsage);
+        btnPermAccessibility = findViewById(R.id.btnPermAccessibility);
+
+        if (switchFloatingButton == null) return;
+
+        switchFloatingButton.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (updatingFloatingSwitch) return;
+            if (isChecked) {
+                tryEnableFloatingAssistant();
+            } else {
+                pendingEnableFloating = false;
+                stopFloatingOverlayService();
+                refreshFloatingAssistantState();
+            }
+        });
+
+        btnPermOverlay.setOnClickListener(v -> {
+            if (AppMonitor.hasOverlayPermission(this)) {
+                Toast.makeText(this, "Display over apps permission is already granted", Toast.LENGTH_SHORT).show();
+            } else {
+                pendingEnableFloating = true;
+                AppMonitor.requestOverlayPermission(this);
+            }
+        });
+
+        btnPermUsage.setOnClickListener(v -> {
+            if (AppMonitor.hasUsageAccess(this)) {
+                Toast.makeText(this, "Usage access is already granted", Toast.LENGTH_SHORT).show();
+            } else {
+                pendingEnableFloating = true;
+                AppMonitor.requestUsageAccess(this);
+            }
+        });
+
+        btnPermAccessibility.setOnClickListener(v -> {
+            if (AppMonitor.isAccessibilityEnabled(this)) {
+                Toast.makeText(this, "Optional video detection is active", Toast.LENGTH_SHORT).show();
+            } else {
+                new AlertDialog.Builder(this)
+                        .setTitle("Optional Video Detection")
+                        .setMessage("Enabling 'Moco Video Detection (Optional)' in Accessibility settings lets the floating button highlight when you are watching a YouTube video (best-effort).\n\nThe floating button works without this using Usage Access alone.")
+                        .setPositiveButton("Open Settings", (d, w) -> {
+                            getSharedPreferences(FloatingOverlayService.PREFS_NAME, MODE_PRIVATE)
+                                    .edit()
+                                    .putBoolean(KEY_VIDEO_DETECT_DONT_ASK, false)
+                                    .apply();
+                            AppMonitor.requestAccessibilitySettings(this);
+                        })
+                        .setNeutralButton("Don't ask again", (d, w) -> {
+                            getSharedPreferences(FloatingOverlayService.PREFS_NAME, MODE_PRIVATE)
+                                    .edit()
+                                    .putBoolean(KEY_VIDEO_DETECT_DONT_ASK, true)
+                                    .apply();
+                            refreshFloatingAssistantState();
+                            Toast.makeText(this, "Video detection stays optional and won't prompt again", Toast.LENGTH_SHORT).show();
+                        })
+                        .setNegativeButton("Skip", null)
+                        .show();
+            }
+        });
+
+        refreshFloatingAssistantState();
+    }
+
+    private void tryEnableFloatingAssistant() {
+        if (!AppMonitor.hasOverlayPermission(this)) {
+            pendingEnableFloating = true;
+            Toast.makeText(this, "Allow 'Display over other apps' for the floating Moco button", Toast.LENGTH_LONG).show();
+            AppMonitor.requestOverlayPermission(this);
+            setFloatingSwitchSilently(false);
+            return;
+        }
+
+        if (!AppMonitor.hasUsageAccess(this) && !AppMonitor.isAccessibilityEnabled(this)) {
+            pendingEnableFloating = true;
+            Toast.makeText(this, "Allow 'Usage access' so the floating button appears when YouTube opens", Toast.LENGTH_LONG).show();
+            AppMonitor.requestUsageAccess(this);
+            setFloatingSwitchSilently(false);
+            return;
+        }
+
+        pendingEnableFloating = false;
+        startFloatingOverlayService();
+        refreshFloatingAssistantState();
+    }
+
+    private void startFloatingOverlayService() {
+        Intent intent = new Intent(this, FloatingOverlayService.class);
+        intent.setAction(FloatingOverlayService.ACTION_START);
+        ContextCompat.startForegroundService(this, intent);
+    }
+
+    private void stopFloatingOverlayService() {
+        FloatingOverlayService.setEnabledInPrefs(this, false);
+        Intent intent = new Intent(this, FloatingOverlayService.class);
+        intent.setAction(FloatingOverlayService.ACTION_STOP);
+        startService(intent);
+    }
+
+    private void setFloatingSwitchSilently(boolean checked) {
+        if (switchFloatingButton == null) return;
+        updatingFloatingSwitch = true;
+        switchFloatingButton.setChecked(checked);
+        updatingFloatingSwitch = false;
+    }
+
+    private void refreshFloatingAssistantState() {
+        if (switchFloatingButton == null) return;
+
+        boolean hasOverlay = AppMonitor.hasOverlayPermission(this);
+        boolean hasUsage = AppMonitor.hasUsageAccess(this);
+        boolean hasA11y = AppMonitor.isAccessibilityEnabled(this);
+        boolean dontAskVideoDetect = getSharedPreferences(FloatingOverlayService.PREFS_NAME, MODE_PRIVATE)
+                .getBoolean(KEY_VIDEO_DETECT_DONT_ASK, false);
+        boolean canAutoDetect = hasUsage || hasA11y;
+
+        if ((pendingEnableFloating || FloatingOverlayService.isEnabledInPrefs(this))
+                && hasOverlay && canAutoDetect) {
+            pendingEnableFloating = false;
+            if (!FloatingAssistantState.isServiceRunning()) {
+                startFloatingOverlayService();
+            }
+        }
+
+        boolean active = FloatingOverlayService.isEnabledInPrefs(this) && hasOverlay && canAutoDetect;
+        setFloatingSwitchSilently(active);
+
+        stylePermissionButton(btnPermOverlay, hasOverlay, "Overlay ✓", "Overlay");
+        stylePermissionButton(btnPermUsage, hasUsage, "Usage ✓", "Usage");
+        stylePermissionButton(
+                btnPermAccessibility,
+                hasA11y,
+                "Detect ✓",
+                dontAskVideoDetect ? "Detect (Off)" : "Video"
+        );
+
+        if (txtFloatingStatus != null) {
+            if (active) {
+                txtFloatingStatus.setText(hasA11y
+                        ? "Active • Auto-shows on YouTube (video detect ON)"
+                        : "Active • Auto-shows on YouTube");
+            } else if (!hasOverlay) {
+                txtFloatingStatus.setText("Tap 'Overlay' to allow floating button over YouTube");
+            } else if (!canAutoDetect) {
+                txtFloatingStatus.setText("Tap 'Usage Access' to detect when YouTube opens");
+            } else {
+                txtFloatingStatus.setText("Off • Toggle on to show Moco button in YouTube");
+            }
+        }
+    }
+
+    private void stylePermissionButton(MaterialButton btn, boolean granted, String grantedText, String missingText) {
+        if (btn == null) return;
+        btn.setText(granted ? grantedText : missingText);
+        btn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                Color.parseColor(granted ? "#D2E5CE" : "#E5E9E0")
+        ));
+        btn.setTextColor(Color.parseColor(granted ? "#0F2B48" : "#5E6C62"));
+    }
+
 
     /**
      * Manually check whether YouTube is currently detected
@@ -426,7 +613,7 @@ public class MainActivity extends AppCompatActivity implements UpdateHelper.OnUp
 
         Log.d("APP_MONITOR", "Detected package: " + currentApp);
 
-        if (YOUTUBE_PACKAGE.equals(currentApp)) {
+        if (AppMonitor.isYouTubePackage(currentApp)) {
 
             Toast.makeText(
                     this,
@@ -463,7 +650,7 @@ public class MainActivity extends AppCompatActivity implements UpdateHelper.OnUp
         String currentPackage =
                 AppMonitor.getForegroundPackage(this);
 
-        lastYouTubeState = YOUTUBE_PACKAGE.equals(currentPackage);
+        lastYouTubeState = AppMonitor.isYouTubePackage(currentPackage);
 
         appMonitorHandler.removeCallbacks(appMonitorRunnable);
         appMonitorHandler.post(appMonitorRunnable);
@@ -491,7 +678,7 @@ public class MainActivity extends AppCompatActivity implements UpdateHelper.OnUp
                     AppMonitor.getForegroundPackage(MainActivity.this);
 
             boolean youtubeNow =
-                    YOUTUBE_PACKAGE.equals(currentPackage);
+                    AppMonitor.isYouTubePackage(currentPackage);
 
             Log.d(
                     "APP_MONITOR",
@@ -1093,7 +1280,7 @@ public class MainActivity extends AppCompatActivity implements UpdateHelper.OnUp
         PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, intent, flags);
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_notification_download)
+                .setSmallIcon(R.drawable.cropped_circle_image)
                 .setContentTitle(currentDownloadTitle)
                 .setContentText(progress + "% • " + currentDownloadFormat)
                 .setProgress(100, progress, progress <= 0)
