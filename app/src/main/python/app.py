@@ -254,8 +254,54 @@ def check_return_code_success(ret):
         pass
     return False
 
+def has_audio_track(file_path):
+    """Verify via Android MediaExtractor that a media file contains an audio track."""
+    if not file_path or not os.path.exists(file_path):
+        return False
+    if jclass is None:
+        return True
+    try:
+        MediaMuxerHelper = jclass("msn.mocosn.cryo.MediaMuxerHelper")
+        return bool(MediaMuxerHelper.hasAudioTrack(str(file_path)))
+    except Exception as e:
+        print(f"has_audio_track check note: {e}")
+        return False
+
+
+def find_downloaded_temp(target_dir, prefix):
+    """Find downloaded temp stream file matching prefix regardless of container extension."""
+    try:
+        dot_prefix = f"{prefix}."
+        for fname in os.listdir(target_dir):
+            if fname.startswith(dot_prefix) and not fname.endswith((".part", ".ytdl", ".temp")):
+                full = os.path.join(target_dir, fname)
+                if os.path.isfile(full) and os.path.getsize(full) > 0:
+                    return full
+    except Exception as e:
+        print(f"find_downloaded_temp note: {e}")
+    return None
+
+
+def cleanup_temp_files(target_dir, prefixes):
+    """Remove any temporary stream files matching prefixes."""
+    try:
+        for fname in os.listdir(target_dir):
+            for prefix in prefixes:
+                if fname.startswith(f"{prefix}."):
+                    try:
+                        os.remove(os.path.join(target_dir, fname))
+                    except Exception:
+                        pass
+                    break
+    except Exception:
+        pass
+
+
 def merge_video_audio(v_path, a_path, out_path):
-    """Mux video stream and audio stream into final mp4 file using FFmpegKit."""
+    """Mux video stream and audio stream into final mp4 file and verify audio is present."""
+    if not v_path or not a_path or not os.path.exists(v_path) or not os.path.exists(a_path):
+        return False
+
     if os.path.exists(out_path):
         try:
             os.remove(out_path)
@@ -263,50 +309,54 @@ def merge_video_audio(v_path, a_path, out_path):
             pass
 
     success = False
-    try:
-        FFmpegKit = jclass("com.arthenica.ffmpegkit.FFmpegKit")
-        cmd = f'-y -i "{v_path}" -i "{a_path}" -c:v copy -c:a aac -strict -2 "{out_path}"'
-        print(f"Running FFmpeg merge: {cmd}")
-        session = FFmpegKit.execute(cmd)
-        ret = session.getReturnCode()
-        if check_return_code_success(ret):
-            success = True
-        elif os.path.exists(out_path) and os.path.getsize(out_path) > 1000:
-            success = True
-        else:
-            try:
-                print(f"FFmpeg session logs: {session.getLogsAsString()}")
-            except Exception:
-                pass
-    except Exception as e:
-        print(f"FFmpegKit execution error: {e}")
 
-    # Fallback if FFmpegKit failed: keep video file
-    if not success:
-        if os.path.exists(out_path):
-            try:
-                os.remove(out_path)
-            except Exception:
-                pass
+    # 1. Preferred: Java MediaMuxerHelper (FFmpegKit.executeWithArguments + MediaMuxer fallback + audio check)
+    if jclass is not None:
         try:
-            os.rename(v_path, out_path)
-            success = True
+            MediaMuxerHelper = jclass("msn.mocosn.cryo.MediaMuxerHelper")
+            success = bool(MediaMuxerHelper.mergeVideoAndAudio(str(v_path), str(a_path), str(out_path)))
+        except Exception as e:
+            print(f"MediaMuxerHelper merge error: {e}")
+
+    # 2. Direct FFmpegKit fallback if MediaMuxerHelper wasn't reachable
+    if not success and jclass is not None:
+        try:
+            FFmpegKit = jclass("com.arthenica.ffmpegkit.FFmpegKit")
+            args = [
+                "-y", "-i", str(v_path), "-i", str(a_path),
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                "-movflags", "+faststart", "-shortest", str(out_path)
+            ]
+            session = FFmpegKit.executeWithArguments(args)
+            ret = session.getReturnCode()
+            if check_return_code_success(ret) and os.path.exists(out_path) and os.path.getsize(out_path) > 1000:
+                success = has_audio_track(out_path)
+            if not success:
+                try:
+                    print(f"FFmpeg direct merge logs: {session.getLogsAsString()}")
+                except Exception:
+                    pass
+        except Exception as e:
+            print(f"Direct FFmpegKit merge error: {e}")
+
+    if success and os.path.exists(out_path) and os.path.getsize(out_path) > 1000:
+        for temp_file in (v_path, a_path):
+            if os.path.exists(temp_file):
+                try:
+                    os.remove(temp_file)
+                except Exception:
+                    pass
+        return True
+
+    # Do NOT replace out_path with silent v_path — let caller fall back to a progressive stream with audio
+    if os.path.exists(out_path):
+        try:
+            os.remove(out_path)
         except Exception:
             pass
-    else:
-        # Clean up temporary streams
-        if os.path.exists(v_path):
-            try:
-                os.remove(v_path)
-            except Exception:
-                pass
-        if os.path.exists(a_path):
-            try:
-                os.remove(a_path)
-            except Exception:
-                pass
+    return False
 
-    return success
 
 def convert_to_mp3(in_path, out_path, bitrate="192k"):
     """Convert downloaded audio stream to MP3 using FFmpegKit."""
@@ -317,23 +367,25 @@ def convert_to_mp3(in_path, out_path, bitrate="192k"):
             pass
 
     success = False
-    try:
-        FFmpegKit = jclass("com.arthenica.ffmpegkit.FFmpegKit")
-        cmd = f'-y -i "{in_path}" -vn -b:a {bitrate} "{out_path}"'
-        print(f"Running FFmpeg MP3 conversion: {cmd}")
-        session = FFmpegKit.execute(cmd)
-        ret = session.getReturnCode()
-        if check_return_code_success(ret):
-            success = True
-        elif os.path.exists(out_path) and os.path.getsize(out_path) > 1000:
-            success = True
-        else:
-            try:
-                print(f"FFmpeg MP3 session logs: {session.getLogsAsString()}")
-            except Exception:
-                pass
-    except Exception as e:
-        print(f"FFmpegKit MP3 conversion error: {e}")
+    if jclass is not None:
+        try:
+            MediaMuxerHelper = jclass("msn.mocosn.cryo.MediaMuxerHelper")
+            success = bool(MediaMuxerHelper.convertToMp3(str(in_path), str(out_path), str(bitrate)))
+        except Exception as e:
+            print(f"MediaMuxerHelper MP3 conversion error: {e}")
+
+    if not success and jclass is not None:
+        try:
+            FFmpegKit = jclass("com.arthenica.ffmpegkit.FFmpegKit")
+            args = ["-y", "-i", str(in_path), "-vn", "-b:a", str(bitrate), str(out_path)]
+            session = FFmpegKit.executeWithArguments(args)
+            ret = session.getReturnCode()
+            if check_return_code_success(ret):
+                success = True
+            elif os.path.exists(out_path) and os.path.getsize(out_path) > 1000:
+                success = True
+        except Exception as e:
+            print(f"FFmpegKit MP3 conversion error: {e}")
 
     if success:
         if os.path.exists(in_path):
@@ -442,30 +494,31 @@ def download_video(url, file_type, resolution, progress_callback=None, video_tit
             target_h = int(m_h.group(1)) if m_h else None
 
             # Clean any leftover temp files for this video ID
-            for ext in ["mp4", "webm", "mkv", "m4a", "opus", "aac", "part"]:
-                for prefix in [f"temp_v_{v_id}", f"temp_a_{v_id}", f"temp_{v_id}"]:
-                    p = os.path.join(target_dir, f"{prefix}.{ext}")
-                    if os.path.exists(p):
-                        try:
-                            os.remove(p)
-                        except Exception:
-                            pass
+            cleanup_temp_files(target_dir, [f"temp_v_{v_id}", f"temp_a_{v_id}", f"temp_{v_id}"])
 
             temp_v_tmpl = os.path.join(target_dir, f"temp_v_{v_id}.%(ext)s")
             temp_a_tmpl = os.path.join(target_dir, f"temp_a_{v_id}.%(ext)s")
 
             if target_h:
                 fmt_v = (
+                    f"bestvideo[height<={target_h}][vcodec^=avc][ext=mp4]/"
                     f"bestvideo[height<={target_h}][ext=mp4]/"
                     f"bestvideo[height<={target_h}]/"
+                    f"bestvideo[vcodec^=avc][ext=mp4]/"
                     f"bestvideo[ext=mp4]/"
                     f"bestvideo/"
+                    f"best[height<={target_h}][acodec!=none][vcodec!=none]/"
                     f"best"
                 )
             else:
-                fmt_v = "bestvideo[ext=mp4]/bestvideo/best"
+                fmt_v = (
+                    "bestvideo[vcodec^=avc][ext=mp4]/"
+                    "bestvideo[ext=mp4]/"
+                    "bestvideo/"
+                    "best"
+                )
 
-            fmt_a = "bestaudio[ext=m4a]/bestaudio/ba/b"
+            fmt_a = "bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio/ba"
 
             # 1. Download video stream (progress 0% - 85%)
             def v_progress_hook(d):
@@ -490,64 +543,73 @@ def download_video(url, file_type, resolution, progress_callback=None, video_tit
             with yt_dlp.YoutubeDL(ydl_v_opts) as ydl:
                 ydl.download([clean_url])
 
-            dl_v = None
-            for ext in ["mp4", "webm", "mkv"]:
-                p = os.path.join(target_dir, f"temp_v_{v_id}.{ext}")
-                if os.path.exists(p):
-                    dl_v = p
-                    break
+            dl_v = find_downloaded_temp(target_dir, f"temp_v_{v_id}")
 
             if dl_v:
-                # 2. Download audio stream (progress 85% - 100%)
-                def a_progress_hook(d):
-                    if progress_callback and d.get("status") == "downloading":
-                        try:
-                            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
-                            downloaded = d.get("downloaded_bytes") or 0
-                            if total > 0:
-                                pct = int(downloaded / total * 15)
-                                progress_callback.onProgress(min(99, max(85, 85 + pct)))
-                        except Exception:
-                            pass
-
-                dl_a = None
-                try:
-                    ydl_a_opts = {
-                        "format": fmt_a,
-                        "outtmpl": temp_a_tmpl,
-                        "progress_hooks": [a_progress_hook],
-                        "quiet": True,
-                        "no_warnings": True,
-                    }
-                    with yt_dlp.YoutubeDL(ydl_a_opts) as ydl:
-                        ydl.download([clean_url])
-
-                    for ext in ["m4a", "webm", "opus", "mp3", "aac"]:
-                        p = os.path.join(target_dir, f"temp_a_{v_id}.{ext}")
-                        if os.path.exists(p):
-                            dl_a = p
-                            break
-                except Exception as a_err:
-                    print(f"Audio download note: {a_err}")
-
-                # 3. Merge video + audio using FFmpegKit
-                if dl_a:
-                    merge_video_audio(dl_v, dl_a, final_file)
-                else:
+                # If yt-dlp already returned a combined stream containing audio, use it directly
+                if has_audio_track(dl_v):
                     if os.path.exists(final_file):
                         try:
                             os.remove(final_file)
                         except Exception:
                             pass
                     os.rename(dl_v, final_file)
+                    if progress_callback:
+                        progress_callback.onProgress(100)
+                else:
+                    # 2. Download audio stream (progress 85% - 99%)
+                    def a_progress_hook(d):
+                        if progress_callback and d.get("status") == "downloading":
+                            try:
+                                total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                                downloaded = d.get("downloaded_bytes") or 0
+                                if total > 0:
+                                    pct = int(downloaded / total * 14)
+                                    progress_callback.onProgress(min(99, max(85, 85 + pct)))
+                            except Exception:
+                                pass
 
-                if progress_callback:
-                    progress_callback.onProgress(100)
+                    dl_a = None
+                    try:
+                        ydl_a_opts = {
+                            "format": fmt_a,
+                            "outtmpl": temp_a_tmpl,
+                            "progress_hooks": [a_progress_hook],
+                            "quiet": True,
+                            "no_warnings": True,
+                        }
+                        with yt_dlp.YoutubeDL(ydl_a_opts) as ydl:
+                            ydl.download([clean_url])
 
-            # If final_file still doesn't exist, try single-stream fallback
+                        dl_a = find_downloaded_temp(target_dir, f"temp_a_{v_id}")
+                    except Exception as a_err:
+                        print(f"Audio download note: {a_err}")
+
+                    # 3. Merge video + audio and verify output has audio
+                    merged_ok = False
+                    if dl_a:
+                        merged_ok = merge_video_audio(dl_v, dl_a, final_file)
+
+                    if not merged_ok:
+                        print("Video+audio merge failed or audio missing; cleaning temp streams for progressive fallback")
+                        cleanup_temp_files(target_dir, [f"temp_v_{v_id}", f"temp_a_{v_id}"])
+                        if os.path.exists(final_file):
+                            try:
+                                os.remove(final_file)
+                            except Exception:
+                                pass
+                    elif progress_callback:
+                        progress_callback.onProgress(100)
+
+            # If final_file wasn't produced with verified audio, download progressive stream (guaranteed audio+video)
             if not os.path.exists(final_file):
-                print("Separate stream download did not produce final file, trying fallback...")
-                fmt_fallback = f"best[height<={target_h}]/22/18/b/best" if target_h else "22/18/best/b"
+                print("Downloading progressive fallback stream with combined video+audio...")
+                fmt_fallback = (
+                    f"best[height<={target_h}][acodec!=none][vcodec!=none]/"
+                    f"best[acodec!=none][vcodec!=none]/22/18/b/best"
+                    if target_h
+                    else "best[acodec!=none][vcodec!=none]/22/18/b/best"
+                )
                 ydl_fallback_opts = {
                     "format": fmt_fallback,
                     "outtmpl": final_file,
@@ -557,6 +619,8 @@ def download_video(url, file_type, resolution, progress_callback=None, video_tit
                 }
                 with yt_dlp.YoutubeDL(ydl_fallback_opts) as ydl:
                     ydl.download([clean_url])
+                if progress_callback and os.path.exists(final_file):
+                    progress_callback.onProgress(100)
 
             if os.path.exists(final_file):
                 scan_media_file(final_file)
@@ -658,12 +722,18 @@ def download_video(url, file_type, resolution, progress_callback=None, video_tit
                         if a_stream:
                             a_stream.download(output_path=target_dir, filename=f"temp_a_{v_id}.m4a")
 
+                        merged = False
                         if os.path.exists(temp_v) and os.path.exists(temp_a):
-                            merge_video_audio(temp_v, temp_a, final_file)
-                        elif os.path.exists(temp_v):
-                            if os.path.exists(final_file):
-                                os.remove(final_file)
-                            os.rename(temp_v, final_file)
+                            merged = merge_video_audio(temp_v, temp_a, final_file)
+
+                        if not merged:
+                            cleanup_temp_files(target_dir, [f"temp_v_{v_id}", f"temp_a_{v_id}"])
+                            prog = yt.streams.filter(progressive=True, file_extension="mp4").order_by("resolution").desc().first()
+                            if prog:
+                                dl_file = prog.download(output_path=target_dir, filename=f"temp_pytube_{v_id}.mp4")
+                                if os.path.exists(final_file):
+                                    os.remove(final_file)
+                                os.rename(dl_file, final_file)
 
                     if os.path.exists(final_file):
                         scan_media_file(final_file)
